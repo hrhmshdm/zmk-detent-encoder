@@ -1,0 +1,39 @@
+description: |
+  Detent-locked quadrature rotary encoder sensor driver for ZMK.
+  Uses GPIO edge interrupts while stationary (zero idle overhead) and switches
+  to high-rate timer sampling while rotating, emitting exactly one detent tick
+  only upon landing on a physical detent rest state.
+
+compatible: "zmk,detent-encoder"
+
+properties:
+  a-gpios:
+    type: phandle-array
+    required: true
+    description: Channel A GPIO specification
+  b-gpios:
+    type: phandle-array
+    required: true
+    description: Channel B GPIO specification
+  detents:
+    type: int
+    default: 24
+    description: Number of physical detents per full 360-degree rotation
+  mode:
+    type: string
+    default: "half-step"
+    enum:
+      - "half-step"
+      - "full-step"
+    description: |
+      Quadrature transitions per physical detent:
+      - "half-step": 2 transitions per detent (e.g. mouse encoders: 12 pulses / 24 detents like TTC Gold/Green)
+      - "full-step": 4 transitions per detent (e.g. keyboard encoders: 20 pulses / 20 detents like Alps EC11)
+  poll-interval-us:
+    type: int
+    default: 500
+    description: Active timer sampling interval in microseconds while rotating (default 500 us = 2 kHz)
+  idle-timeout-ms:
+    type: int
+    default: 50
+    description: Inactivity timeout in milliseconds before stopping the timer and returning to GPIO IRQ sleep

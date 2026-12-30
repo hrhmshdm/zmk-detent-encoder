@@ -1,0 +1,8 @@
+config ZMK_DETENT_ENCODER
+    bool "Detent-locked quadrature rotary encoder driver"
+    default y
+    depends on DT_HAS_ZMK_DETENT_ENCODER_ENABLED
+    select SENSOR
+    help
+      Enable the detent-locked quadrature rotary encoder sensor driver
+      using GPIO IRQ wake and high-rate active timer sampling.

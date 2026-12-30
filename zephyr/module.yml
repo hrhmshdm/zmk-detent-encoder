@@ -1,0 +1,6 @@
+name: zmk-detent-encoder
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    dts_root: .
