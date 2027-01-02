@@ -29,6 +29,20 @@ properties:
       Quadrature transitions per physical detent:
       - "half-step": 2 transitions per detent (e.g. mouse encoders: 12 pulses / 24 detents like TTC Gold/Green)
       - "full-step": 4 transitions per detent (e.g. keyboard encoders: 20 pulses / 20 detents like Alps EC11)
+  rest-states:
+    type: string
+    default: "auto"
+    enum:
+      - "auto"
+      - "same"
+      - "opposite"
+    description: |
+      Physical detent rest-state parity of A/B channels:
+      - "auto": Auto-detect rest state parity from the A/B state sampled at boot (default).
+      - "same": Fixed rest states {00, 11} (A == B; typical for TTC Gold/Green 12P/24D and standard EC11).
+                If powered on while resting mid-detent (on a crest), silently locks onto the first valid
+                rest state without emitting a phantom tick or inverting detent phase.
+      - "opposite": Fixed rest states {01, 10} (A != B).
   poll-interval-us:
     type: int
     default: 500

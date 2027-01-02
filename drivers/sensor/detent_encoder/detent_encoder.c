@@ -28,6 +28,14 @@
 
 LOG_MODULE_REGISTER(zmk_detent_encoder, CONFIG_SENSOR_LOG_LEVEL);
 
+#define DETENT_STATE_UNSYNCED 0xFFU
+
+enum detent_rest_mode {
+    DETENT_REST_AUTO = 0,
+    DETENT_REST_SAME = 1,     /* {00, 11}: A == B (parity 0) */
+    DETENT_REST_OPPOSITE = 2, /* {01, 10}: A != B (parity 1) */
+};
+
 struct detent_enc_config {
     struct gpio_dt_spec a;
     struct gpio_dt_spec b;
@@ -35,6 +43,7 @@ struct detent_enc_config {
     uint32_t poll_interval_us;
     uint32_t idle_stop_ticks;
     bool full_step;
+    enum detent_rest_mode rest_mode;
 };
 
 struct detent_enc_data {
@@ -67,6 +76,27 @@ static inline uint8_t read_ab(const struct detent_enc_config *cfg) {
 
 static inline bool is_half_detent(uint8_t ab, uint8_t parity) {
     return ((((ab >> 1) ^ (ab & 1U)) & 1U) == parity);
+}
+
+static void sync_initial_state(const struct detent_enc_config *cfg, struct detent_enc_data *data,
+                               uint8_t ab) {
+    data->last_ab = ab;
+    data->half_dir = 0;
+    data->full_acc = 0;
+
+    if (cfg->rest_mode == DETENT_REST_AUTO) {
+        data->detent_parity = (uint8_t)(((ab >> 1) ^ (ab & 1U)) & 1U);
+        data->detent_state = ab;
+        return;
+    }
+
+    data->detent_parity = (cfg->rest_mode == DETENT_REST_OPPOSITE) ? 1U : 0U;
+    if (is_half_detent(ab, data->detent_parity)) {
+        data->detent_state = ab;
+    } else {
+        /* Booted mid-detent (on a crest): wait to land on the first valid rest state */
+        data->detent_state = DETENT_STATE_UNSYNCED;
+    }
 }
 
 /* Matches ZMK ec11.c CW (+1) / CCW (-1) direction convention */
@@ -118,6 +148,14 @@ static void process_sample_locked(const struct device *dev) {
 
     if (cfg->full_step) {
         /* Full-step mode (4 transitions per detent): accumulate quarter steps until rest state */
+        if (data->detent_state == DETENT_STATE_UNSYNCED) {
+            if (is_half_detent(ab, data->detent_parity)) {
+                data->detent_state = ab;
+                data->full_acc = 0;
+            }
+            return;
+        }
+
         int8_t d = step_dir(prev, ab);
         if (d != 0) {
             data->full_acc = (int8_t)CLAMP((int32_t)data->full_acc + d, -8, 8);
@@ -140,6 +178,15 @@ static void process_sample_locked(const struct device *dev) {
     }
 
     /* Half-step mode (2 transitions per detent): lock onto opposite rest detent */
+    if (data->detent_state == DETENT_STATE_UNSYNCED) {
+        /* Booted mid-detent (on a crest): silently lock onto the first valid rest detent */
+        if (is_half_detent(ab, data->detent_parity)) {
+            data->detent_state = ab;
+            data->half_dir = 0;
+        }
+        return;
+    }
+
     if (ab == data->detent_state) {
         /* Returned to the original detent without completing a full pitch */
         data->half_dir = 0;
@@ -243,12 +290,7 @@ static int detent_enc_trigger_set(const struct device *dev, const struct sensor_
     data->trigger = trig;
     data->handler = handler;
 
-    uint8_t ab = read_ab(cfg);
-    data->detent_parity = (uint8_t)(((ab >> 1) ^ (ab & 1U)) & 1U);
-    data->detent_state = ab;
-    data->last_ab = ab;
-    data->half_dir = 0;
-    data->full_acc = 0;
+    sync_initial_state(cfg, data, read_ab(cfg));
     data->idle_ticks = 0;
     atomic_set(&data->pending_detents, 0);
 
@@ -333,12 +375,7 @@ static int detent_enc_init(const struct device *dev) {
         return rc;
     }
 
-    uint8_t ab = read_ab(cfg);
-    data->detent_parity = (uint8_t)(((ab >> 1) ^ (ab & 1U)) & 1U);
-    data->detent_state = ab;
-    data->last_ab = ab;
-    data->half_dir = 0;
-    data->full_acc = 0;
+    sync_initial_state(cfg, data, read_ab(cfg));
 
     return 0;
 }
@@ -358,6 +395,7 @@ static int detent_enc_init(const struct device *dev) {
         .poll_interval_us = DETENT_ENC_POLL_US(n),                                                 \
         .idle_stop_ticks = (DETENT_ENC_IDLE_TICKS(n) > 0U) ? DETENT_ENC_IDLE_TICKS(n) : 1U,        \
         .full_step = (DT_INST_ENUM_IDX(n, mode) == 1),                                             \
+        .rest_mode = (enum detent_rest_mode)DT_INST_ENUM_IDX(n, rest_states),                      \
     };                                                                                             \
     DEVICE_DT_INST_DEFINE(n, detent_enc_init, NULL, &detent_enc_data_##n, &detent_enc_cfg_##n,     \
                           POST_KERNEL, CONFIG_SENSOR_INIT_PRIORITY, &detent_enc_driver_api);
